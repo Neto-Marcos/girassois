@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<!-- se você chegou até aqui olhando o código-fonte: oi :) -->
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Noite de girassóis</title>
+<meta name="claude:search" content="Pintura animada em ASCII inspirada em Van Gogh: um vaso de girassóis diante de um céu noturno em redemoinho, com lua, estrelas, cipreste e vilarejo. Cada caractere segue a direção da pincelada e o céu fica girando. Começa com um editor onde o código é digitado sozinho; o botão rodar faz o quadro nascer, e outro botão abre o código verdadeiro. Arte generativa, ASCII art, creative coding, A Noite Estrelada, Girassóis.">
+<style>
+:root{color-scheme:dark}
+html,body{margin:0;height:100%;background:#0b1330;overflow:hidden}
+canvas{display:block;width:100vw;height:100vh;height:100dvh;cursor:pointer}
+button{font:700 17px/1 ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace;min-height:48px;padding:0 22px;border:0;border-radius:10px;background:#ffc628;color:#1a1405;cursor:pointer}
+button:focus-visible{outline:3px solid #fff;outline-offset:3px}
+pre{margin:0;font:14px/1.65 ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace;color:#d5e0f5;white-space:pre}
+.k{color:#7fb2ff}.s{color:#ffd45e}.n{color:#ff9f4a}.m{color:#8fa3c9;font-style:italic}
+#editor{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:28px;padding:20px;background:#0b1330;transition:opacity .9s}
+#editor pre{width:min(100%,430px);min-height:27em;font-size:clamp(12px,3.7vw,16px)}
+#editor.sai{opacity:0;pointer-events:none}
+#rodar{opacity:0;visibility:hidden;transition:opacity .5s}#rodar.on{opacity:1;visibility:visible}
+#cursor{background:#ffc628;color:transparent}
+#ver{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);opacity:0;visibility:hidden;transition:opacity .8s;white-space:nowrap}#ver.on{opacity:1;visibility:visible}
+#fonte{position:fixed;inset:0;display:none;flex-direction:column;background:#0b1330}#fonte.on{display:flex}
+#fonte pre{flex:1;overflow:auto;padding:16px;font-size:13px}
+#fonte div{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 16px;background:#16245a;color:#fff;font:600 15px/1.3 system-ui,sans-serif}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="c" role="img" aria-label="Vaso de girassóis diante de uma noite estrelada em redemoinho, pintado com caracteres"></canvas>
+<button id="ver">&lt;/&gt; ver o código</button>
+<section id="editor" aria-label="Editor de código"><pre id="digita"></pre><button id="rodar">▶ rodar</button></section>
+<section id="fonte" aria-label="Código do quadro"><div><span id="conta"></span><button id="fecha">voltar</button></div><pre id="codigo" tabindex="0"></pre></section>
+<script id="pintura">
+{
+// o texto que se digita sozinho na abertura
+const ABERTURA = `// flores murcham.
+// código, não.
+
+const ceu = redemoinho({
+  estrelas: 8,
+  lua: "crescente",
+});
+
+const buque = girassois(10);
+
+for (const pincelada of [
+  ceu, vilarejo, cipreste, buque
+]) {
+  await pinta(pincelada);
+}
+
+// agora aperta aqui embaixo`;
+
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+const parado = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const TAU = Math.PI * 2, { sin, cos, exp, hypot, atan2, floor, min, max, abs, PI } = Math;
+
+// Caracteres por direção da pincelada, do traço mais leve ao mais carregado
+const GLIFOS = [
+  ['-', '~', '=', '≈'],   // horizontal
+  ['\\', '\\', 'v', 'N'], // descendo
+  ['|', '!', 'l', 'H'],   // vertical
+  ['/', '/', 'z', '%'],   // subindo
+];
+
+// ---------- utilidades ----------
+let semente = 7;
+const rnd = () => { semente = (semente * 1664525 + 1013904223) >>> 0; return semente / 4294967296; };
+const entre = (a, b) => a + (b - a) * rnd();
+const um = a => a[floor(rnd() * a.length)];
+const hash = (x, y) => { const s = sin(x * 127.1 + y * 311.7) * 43758.5453; return s - floor(s); };
+function ruido(x, y) {
+  const i = floor(x), j = floor(y); let u = x - i, v = y - j;
+  u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v);
+  const a = hash(i, j), b = hash(i + 1, j), c = hash(i, j + 1), d = hash(i + 1, j + 1);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const CEU = [[16, 28, 84], [28, 58, 140], [54, 104, 184], [116, 166, 212], [196, 218, 206]];
+function rampa(p, t) { t = max(0, min(.9999, t)) * (p.length - 1); const i = floor(t); return mix(p[i], p[i + 1], t - i); }
+
+// ---------- estado ----------
+let W, H, D, cw, ch, cols, lins, cel, visto, inicio = Infinity; // só começa quando apertar "rodar"
+
+// Pinta o primeiro plano em duas telas escondidas: uma de cor, outra de direção + ordem
+function pintaCena() {
+  semente = 7;
+  const nova = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d', { willReadFrequently: true }); x.lineCap = 'round'; return x; };
+  const C = nova(), A = nova();
+  let ordem = 0; // 0..1: quando a pincelada aparece
+  function traco(x0, y0, x1, y1, esp, cor) {
+    let a = atan2(y1 - y0, x1 - x0) % PI; if (a < 0) a += PI;
+    for (const [k, s] of [[C, cor], [A, `rgb(${floor(a / PI * 255)},${floor(ordem * 255)},0)`]]) {
+      k.strokeStyle = s; k.lineWidth = esp; k.beginPath(); k.moveTo(x0, y0); k.lineTo(x1, y1); k.stroke();
+    }
+  }
+  const retrato = H > W * 1.05;
+  const horiz = H * (retrato ? .42 : .7);
+  const Rb = retrato ? min(W * .43, H * .23) : min(H * .3, W * .24);
+  const bx = W * (retrato ? .5 : .64), by = H * (retrato ? .63 : .5);
+  const e = cw * 1.5; // espessura básica do pincel
+
+  // colinas: ondas de azul e verde
+  const colina = (x, k) => horiz - H * .035 * k + H * .03 * sin(x / W * 5 + k * 2) + H * .014 * sin(x / W * 13 + k);
+  ordem = .2;
+  for (const [k, pal] of [[2, ['#2c4f9c', '#3b68b4', '#223f86', '#5585c4']], [.4, ['#1f4a6e', '#2d6a78', '#1a3a62', '#4b8a86']]])
+    for (let x = -10; x < W + 10; x += e * .8)
+      for (let y = colina(x, k); y < H; y += e * .9) {
+        const l = e * 4, d = (colina(x + 4, k) - colina(x - 4, k)) / 8;
+        traco(x, y, x + l, y + d * l, e, um(pal));
+      }
+
+  // vilarejo
+  ordem = .32;
+  const un = min(W, H) * (retrato ? .055 : .05);
+  function casa(x, w, h) {
+    const y = colina(x, .4) + un * .7, par = um(['#33508c', '#3d6296', '#51719c', '#6a7c8e']);
+    for (let i = 0; i <= h; i += e * .6) traco(x - w / 2, y - i, x + w / 2, y - i, e, par);
+    const topo = y - h, tel = um(['#7a4a3c', '#1b2752', '#93603f', '#27356a']);
+    for (let i = 0; i <= 1; i += .12) traco(x - w * .62 * (1 - i), topo - un * .65 * i, x + w * .62 * (1 - i), topo - un * .65 * i, e, tel);
+    traco(x - w * .15, y - h * .45, x - w * .15 + 1, y - h * .45, e * 1.7, '#ffc83a');
+    if (w > un) traco(x + w * .25, y - h * .45, x + w * .25 + 1, y - h * .45, e * 1.7, '#ff9f2e');
+  }
+  const igreja = W * (retrato ? .3 : .37);
+  for (let x = W * (retrato ? .16 : .2); x < W * 1.02; x += un * entre(1.2, 1.9))
+    if (abs(x - igreja) > un * 1.1) casa(x, un * entre(.8, 1.25), un * entre(.5, .85));
+  casa(igreja + un * .6, un * 1.3, un * .9);
+  { const y = colina(igreja, .4) + un * .6;
+    for (let i = 0; i <= un * 1.6; i += e * .6) traco(igreja - un * .28, y - i, igreja + un * .28, y - i, e, '#5f7fae');
+    for (let i = 0; i <= 1; i += .06) traco(igreja - un * .3 * (1 - i), y - un * (1.6 + 1.9 * i), igreja + un * .3 * (1 - i) + .5, y - un * (1.6 + 1.9 * i), e * .9, '#1d2c60');
+    traco(igreja, y - un * .9, igreja + 1, y - un * .9, e * 1.7, '#ffd34d'); }
+
+  // cipreste: labaredas verde-escuras
+  ordem = .45;
+  const cx = W * (retrato ? .1 : .115), ctopo = H * (retrato ? .15 : .15), cbase = H * (retrato ? .8 : 1), clarg = min(W * .13, H * .13);
+  for (let n = 0; n < 1500; n++) {
+    const t = n / 1500, y = ctopo + (cbase - ctopo) * t;
+    const larg = clarg * (t ** .75) * (.9 + .1 * sin(t * 21)), u = entre(-1, 1);
+    const x = cx + u * larg + sin(t * 9) * clarg * .12, l = entre(3, 7) * e;
+    traco(x, y, x - u * l * .45 + sin(y / H * 26 + u * 2) * l * .35, y - l, e * entre(.8, 1.3), um(['#0f2a22', '#16392a', '#1f4a2c', '#0b1d24', '#35602f', '#5b6a2c']));
+  }
+
+  // mesa
+  ordem = .5;
+  const mesa = by + Rb * 1.16;
+  for (let y = mesa; y < H + e; y += e * .75)
+    for (let x = -20; x < W; x += e * 4)
+      traco(x + entre(-6, 6), y, x + e * entre(4, 7), y + entre(-1, 1) * e * .5, e, um(['#c98a1e', '#dca02a', '#b87518', '#e8b63c', '#a86a1c']));
+  for (let x = -10; x < W; x += e * 4) traco(x, mesa, x + e * 5, mesa, e * 1.1, '#2c4c8c');
+  for (let n = 0; n < 160; n++) { // sombra do vaso
+    const a = rnd() * TAU, r = rnd() ** .5, x = bx + Rb * .25 + cos(a) * r * Rb * .75, y = by + Rb * 1.42 + sin(a) * r * Rb * .1;
+    traco(x, y, x + e * 4, y, e, um(['#7a4a1c', '#8c5a1e', '#5f4a3c']));
+  }
+
+  // vaso
+  ordem = .58;
+  const v0 = by + Rb * .66, v1 = by + Rb * 1.44;
+  for (let y = v0; y <= v1; y += e * .6) {
+    const t = (y - v0) / (v1 - v0), larg = Rb * (.25 + .2 * sin(min(1, t * 1.12) * PI * .86 + .12));
+    for (let u = -1; u < 1; u += .1) {
+      const luz = 1 - abs(u + .35) * .75, claro = t > .46;
+      const base = claro ? mix([150, 120, 60], [255, 238, 168], luz) : mix([128, 66, 16], [240, 168, 40], luz);
+      const j = entre(-16, 16), curva = (1 - u * u) * e * 1.4;
+      const cor = abs(t - .46) < .025 ? '#2c4c9a' : `rgb(${base.map(c => floor(max(0, min(255, c + j))))})`;
+      traco(bx + u * larg, y + curva, bx + (u + .1) * larg, y + (1 - (u + .1) ** 2) * e * 1.4, e, cor);
+    }
+  }
+
+  // buquê: [x, y, raio, achatamento, inclinação, tipo] em unidades de Rb
+  const FL = [
+    [.02, -.8, .36, .9, .1, 0], [-.55, -.58, .35, .85, -.6, 1], [.56, -.6, .36, .88, .5, 0],
+    [-.84, -.02, .33, .75, -1.2, 0], [.85, -.04, .33, .78, 1.2, 1], [-.5, .42, .31, .8, .5, 1],
+    [.5, .42, .33, .82, -.5, 0], [-.3, -.1, .35, .95, .2, 0], [.33, -.12, .36, .95, -.2, 1], [0, .36, .34, .9, 0, 0],
+  ];
+  ordem = .64;
+  for (const [x, y] of FL) for (let k = 0; k < 3; k++) { // caules curvos
+    const px = t => bx + x * Rb * t ** 1.4 + (k - 1) * e * .6, py = t => v0 + (by + y * Rb - v0) * t;
+    for (let t = 0; t < 1; t += .06) traco(px(t), py(t), px(t + .06), py(t + .06), e, um(['#3f6b2a', '#5c8a34', '#2c4f26']));
+  }
+  ordem = .68;
+  function folha(x, y, a, l) { // folha pontuda com nervura
+    for (let s = -1; s <= 1; s += .22) {
+      const larg = l * .3 * s;
+      for (let t = 0; t < 1; t += .14) {
+        const f = q => sin(min(1, q) * PI) * larg, r0 = l * t, r1 = l * (t + .16);
+        traco(x + cos(a) * r0 - sin(a) * f(t), y + sin(a) * r0 + cos(a) * f(t), x + cos(a) * r1 - sin(a) * f(t + .16), y + sin(a) * r1 + cos(a) * f(t + .16), e,
+          abs(s) < .12 ? '#b4c65a' : um(s < 0 ? ['#3e7034', '#4f8a3c', '#2f5a30'] : ['#254a2c', '#2f5a30', '#1c3a2a']));
+      }
+    }
+  }
+  for (let i = 0; i < 17; i++) { const a = -PI * 1.16 + i / 16 * PI * 1.32; folha(bx + cos(a) * Rb * .62, by - Rb * .12 + sin(a) * Rb * .62, a + entre(-.4, .4), Rb * entre(.45, .62)); }
+  for (const [x, y, a] of [[-.2, .7, 2.6], [.22, .68, .5], [-.3, .1, 1.6], [.28, .12, 1.5], [0, -.4, -1.5]]) folha(bx + x * Rb, by + y * Rb, a, Rb * .48);
+
+  FL.forEach(([fx, fy, r, ach, inc, tipo], n) => {
+    ordem = .72 + n * .026;
+    const x0 = bx + fx * Rb, y0 = by + fy * Rb, R = r * Rb;
+    const P = (a, d) => { const u = cos(a) * d, v = sin(a) * d * ach; return [x0 + u * cos(inc) - v * sin(inc), y0 + u * sin(inc) + v * cos(inc)]; };
+    const linha = (a, d, b, f, esp, cor) => traco(...P(a, d), ...P(b, f), esp, cor);
+    const TONS = [['#b05c0e', '#c46a10', '#94480f'], ['#e09018', '#eda31e', '#d67f14'], ['#ffc628', '#ffd84a', '#fbb51c', '#ffe680']];
+    for (let i = 0; i < 60; i++) { const a = i / 60 * TAU; linha(a, R * .5, a, R * .98, e * 1.4, um(['#2f4a20', '#3d5a26', '#4a4416'])); } // sombra que separa as flores
+    const np = tipo ? 24 : 18;
+    for (let cam = 0; cam < 3; cam++) for (let i = 0; i < np; i++) { // três camadas de pétalas
+      const a = (i + cam * .5) / np * TAU + entre(-.07, .07), l = R * (1.14 - cam * .15) * entre(.86, 1.08), torce = entre(-.16, .16);
+      const esp = R * (tipo ? .12 : .155);
+      linha(a, R * .4, a + torce * .5, l * .78, max(e * .8, esp), um(TONS[cam]));
+      linha(a + torce * .5, l * .7, a + torce, l, max(e * .7, esp * .55), um(TONS[cam]));
+    }
+    const miolo = R * (tipo ? .4 : .47); // miolo em anéis de pontinhos
+    const pal = tipo ? [['#6f7a24', '#8c9430'], ['#b8781c', '#cf8f22'], ['#7a3f12', '#98541a']] : [['#8a9a3a', '#6b7c2c'], ['#4a240e', '#331808'], ['#7c3f12', '#a35a18']];
+    for (let d = miolo; d > 0; d -= e * .55) { const q = d / miolo, m = max(6, d * 3 / e);
+      for (let i = 0; i < m; i++) { const a = i / m * TAU + d; linha(a, d, a + 3 / m, d, e, um(pal[q < .35 ? 0 : q < .75 ? 1 : 2])); } }
+    for (let i = 0; i < 12; i++) { const a = entre(0, TAU); linha(a, miolo * .85, a + .15, miolo * .85, e * .7, '#f0a030'); }
+  });
+  // pétala caída na mesa
+  ordem = .99;
+  for (const [x, y] of [[-.72, 1.36], [.82, 1.4], [-.55, 1.45]]) { const px = bx + x * Rb, py = by + y * Rb; traco(px, py, px + Rb * .13, py - Rb * .03, e * 1.5, '#ffd84a'); }
+  return { cor: C.getImageData(0, 0, W, H).data, dir: A.getImageData(0, 0, W, H).data, retrato };
+}
+
+function monta() {
+  W = max(1, innerWidth); H = max(1, innerHeight); D = min(devicePixelRatio || 1, 2);
+  // tamanho da letra: quanto menor, mais detalhe (limite de ~16 mil caracteres)
+  const alvo = max(W < 700 ? 3.5 : 5, Math.sqrt(W * H * .6 / 16000));
+  cw = max(1, Math.round(alvo * D)) / D; ch = Math.round(cw / .6 * D) / D;
+  cols = Math.ceil(W / cw); lins = Math.ceil(H / ch);
+  cv.width = Math.round(W * D); cv.height = Math.round(H * D);
+  g.setTransform(D, 0, 0, D, 0, 0);
+  g.font = `700 ${cw / .6}px ui-monospace, Menlo, Consolas, "DejaVu Sans Mono", monospace`;
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = '#0b1330'; g.fillRect(0, 0, W, H);
+
+  const { cor, dir, retrato } = pintaCena(), M = min(W, H);
+  const lua = retrato ? [.82, .1, .085] : [.915, .17, .1];
+  // [x, y, raio] das estrelas; a primeira é a lua
+  const EST = [lua].concat(retrato
+    ? [[.27, .07, .04], [.52, .055, .032], [.6, .33, .045], [.88, .27, .045], [.3, .335, .036], [.93, .39, .026], [.05, .05, .03], [.72, .2, .026]]
+    : [[.25, .13, .045], [.4, .09, .032], [.52, .12, .04], [.72, .06, .034], [.24, .45, .055], [.45, .56, .036], [.93, .5, .045], [.03, .2, .034], [.84, .34, .03], [.33, .62, .024], [.62, .05, .022]]
+  ).map(([x, y, r]) => [x * W, y * H, r * M]);
+  // redemoinhos: [x, y, raio, sentido]
+  const RED = (retrato ? [[.42, .2, .27, 1], [.7, .275, .15, -1]] : [[.36, .32, .27, 1], [.56, .42, .17, -1]]).map(([x, y, r, s]) => [x * W, y * H, r * M, s]);
+  const psi = (x, y) => { // função de corrente: o vento corre pelas linhas de mesmo valor
+    let p = y / M + .035 * sin(x / M * 5) + .02 * sin(x / M * 11 + y / M * 6);
+    for (const [a, b, r, s] of RED) p += s * .32 * r / M * exp(-((x - a) ** 2 + (y - b) ** 2) / (r * r * .8));
+    return p;
+  };
+  cel = []; visto = new Array(cols * lins).fill('');
+  for (let j = 0; j < lins; j++) for (let i = 0; i < cols; i++) {
+    const x = (i + .5) * cw, y = (j + .5) * ch, k = (min(H - 1, floor(y)) * W + min(W - 1, floor(x))) * 4;
+    const h = hash(i, j), c = { i, j, x, y, h };
+    if (cor[k + 3] > 100) {
+      c.cor = [cor[k], cor[k + 1], cor[k + 2]].map(v => min(255, v * (.9 + h * .22)));
+      c.ang = dir[k] / 255 * PI; c.nasce = .1 + dir[k + 1] / 255 * .84 + h * .05;
+    } else {
+      const p = psi(x, y), dx = psi(x + 1, y) - p, dy = psi(x, y + 1) - p;
+      c.p = p; c.ang = atan2(dx, -dy); c.red = []; c.est = null;
+      let forte = 0;
+      for (const [a, b, r, s] of RED) { const d = hypot(x - a, y - b);
+        if (d < r * 1.15) { const w = min(1, (1.15 - d / r) * 2.2), t = atan2(y - b, x - a); c.red.push([w, s, t, d / r]); if (w > .5) c.ang = t + PI / 2 - s * .22; } }
+      EST.forEach(([a, b, r], n) => { const d = hypot(x - a, y - b) / r, f = exp(-d * d / (n ? 3.4 : 2.6));
+        if (f > .03 && f > forte) { forte = f; c.est = [f, d, n, x - a, y - b, r]; if (f > .2) c.ang = atan2(y - b, x - a) + PI / 2; } });
+      c.nasce = .32 * min(1, (c.est ? min(1, c.est[1] / 4) : 1) * .7 + h * .3);
+    }
+    let a = c.ang % PI; if (a < 0) a += PI;
+    c.g = GLIFOS[Math.round(a / (PI / 4)) % 4];
+    cel.push(c);
+  }
+}
+
+function corDoCeu(c, t) {
+  const M = min(W, H), x = c.x / M;
+  // pinceladas correndo com o vento
+  let v = .3 + .2 * sin(c.p * 95) + .5 * (ruido(x * 9 - t * .45, c.p * 42) - .4) - .12 * (c.y / H);
+  for (const [w, s, ang, d] of c.red) { // braços da espiral
+    const br = .46 + .36 * sin(2 * ang * s + d * 15 - t * .9) + .3 * (ruido(d * 16, (ang * s + t * .25 + 20) * 3.2) - .5) + .12 * (1 - d);
+    v += (br - v) * w;
+  }
+  let r = rampa(CEU, v);
+  if (c.est) {
+    const [f, d, n, ex, ey, rr] = c.est, anel = .72 + .28 * sin(d * 6.5 - t * (1.3 + n % 3 * .3) + n);
+    const alvo = n ? mix([255, 214, 92], [226, 236, 176], min(1, d * .55)) : mix([255, 190, 50], [240, 230, 130], min(1, d * .5));
+    r = mix(r, alvo, min(1, f * 1.25 * anel));
+    if (n) { if (d < .6) r = [255, 246, 190]; }
+    else if (d < .95) r = hypot(ex + rr * .42, ey + rr * .1) > rr * .72 ? [255, 176, 34] : [250, 222, 120]; // lua crescente
+  }
+  return r;
+}
+
+const DUR = 7; // segundos que o quadro leva para ser pintado
+function desenha(t, prog) {
+  for (let n = 0; n < cel.length; n++) {
+    const c = cel[n];
+    if (c.nasce > prog) { if (visto[n]) { visto[n] = ''; g.fillStyle = '#0b1330'; g.fillRect(c.i * cw, c.j * ch, cw, ch); } continue; }
+    if (c.cor && visto[n] && prog - c.nasce > .05 && c.fim) continue; // o primeiro plano já secou
+    let cor = c.cor || corDoCeu(c, t);
+    const novo = prog < 1 && prog - c.nasce < .012;
+    c.fim = !novo;
+    if (novo) cor = mix(cor, [255, 250, 225], .55);
+    const q = v => min(255, (v >> 3) << 3), a = q(cor[0]), b = q(cor[1]), d = q(cor[2]);
+    const luz = (a * .3 + b * .59 + d * .11) / 255, gl = c.g[min(3, floor(luz * 2.6 + c.h * 1.5))];
+    const chave = a + ',' + b + ',' + d + gl;
+    if (visto[n] === chave) continue;
+    visto[n] = chave;
+    // fundo mais escuro da mesma tinta + caractere mais claro por cima
+    g.fillStyle = `rgb(${a * .56 | 0},${b * .56 | 0},${d * .6 | 0})`;
+    g.fillRect(c.i * cw, c.j * ch, cw, ch);
+    g.fillStyle = `rgb(${min(255, a * 1.14 + 10) | 0},${min(255, b * 1.14 + 10) | 0},${min(255, d * 1.14 + 10) | 0})`;
+    g.fillText(gl, (c.i + .5) * cw, (c.j + .5) * ch);
+  }
+}
+
+let ultimo = 0, espera;
+function quadro(agora) {
+  if (agora - ultimo > 62) { ultimo = agora; desenha(agora / 1000, min(1, (agora - inicio) / 1000 / DUR)); }
+  requestAnimationFrame(quadro);
+}
+monta();
+if (parado) desenha(0, 1); else requestAnimationFrame(quadro);
+addEventListener('resize', () => { clearTimeout(espera); espera = setTimeout(() => { monta(); if (parado) desenha(0, 1); }, 200); });
+cv.addEventListener('click', () => { if (!parado) inicio = performance.now(); }); // toque: pinta de novo
+
+// ---------- abertura e código à mostra ----------
+const el = id => document.getElementById(id);
+function colore(alvo, texto) { // destaca comentários, textos, palavras-chave e números
+  alvo.textContent = '';
+  const re = /(\/\/[^\n]*)|('[^'\n]*'|"[^"\n]*"|`[^`]*`)|\b(const|let|for|of|if|else|return|function|await|new|continue)\b|\b(\d*\.?\d+)\b/g;
+  let fim = 0, m;
+  while ((m = re.exec(texto))) {
+    alvo.append(texto.slice(fim, m.index));
+    const sp = document.createElement('span'); sp.className = m[1] ? 'm' : m[2] ? 's' : m[3] ? 'k' : 'n'; sp.textContent = m[0];
+    alvo.append(sp); fim = re.lastIndex;
+  }
+  alvo.append(texto.slice(fim));
+}
+let letra = parado ? ABERTURA.length : 0, digitando;
+function digita() {
+  colore(el('digita'), ABERTURA.slice(0, letra));
+  if (letra < ABERTURA.length) {
+    const c = document.createElement('span'); c.id = 'cursor'; c.textContent = '_'; el('digita').append(c);
+    const pausa = ABERTURA[letra] === '\n' ? 130 : 24; letra++;
+    digitando = setTimeout(digita, pausa);
+  } else el('rodar').classList.add('on');
+}
+digita();
+el('editor').addEventListener('click', () => { if (letra < ABERTURA.length) { clearTimeout(digitando); letra = ABERTURA.length; digita(); } }); // toque pula a digitação
+el('rodar').addEventListener('click', e => {
+  e.stopPropagation(); el('editor').classList.add('sai'); el('editor').inert = true;
+  inicio = performance.now(); setTimeout(() => el('ver').classList.add('on'), parado ? 0 : DUR * 1000 + 1500);
+});
+el('ver').addEventListener('click', () => {
+  const fonte = el('pintura').textContent.trim();
+  if (!el('codigo').textContent) colore(el('codigo'), fonte);
+  el('conta').textContent = fonte.split('\n').length + ' linhas, nenhuma imagem';
+  el('fonte').classList.add('on'); el('fecha').focus();
+});
+el('fecha').addEventListener('click', () => el('fonte').classList.remove('on'));
+}
+</script>
+</body>
+</html>
